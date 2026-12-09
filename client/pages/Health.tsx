@@ -129,17 +129,28 @@ const ChartTitle = styled.h2`
 const ChartLegend = styled.div`
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 16px;
   font-family: 'IBM Plex Sans', sans-serif;
   font-size: 0.875rem;
   color: rgba(255, 255, 255, 0.6);
 `
 
-const LegendDot = styled.span`
+const LegendItem = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 8px;
+`
+
+const LegendDot = styled.span<{ $color: string }>`
   width: 12px;
   height: 12px;
-  background: linear-gradient(135deg, #4aa564 0%, #74bd8c 100%);
+  background: ${(props) => props.$color};
   border-radius: 3px;
+`
+
+const LegendNote = styled.span`
+  color: rgba(255, 255, 255, 0.4);
 `
 
 const ChartWrapper = styled.div`
@@ -201,10 +212,11 @@ const chartOptions = {
         family: 'IBM Plex Sans',
         size: 12,
       },
-      displayColors: false,
+      displayColors: true,
       callbacks: {
         label: function(context: any) {
-          return `${context.parsed.y.toLocaleString()} requests`;
+          const value = context.parsed.y ?? 0;
+          return `${context.dataset.label}: ${value.toLocaleString()}`;
         }
       }
     },
@@ -241,6 +253,15 @@ const chartOptions = {
         }
       },
       beginAtZero: false,
+      title: {
+        display: true,
+        text: 'API',
+        color: 'rgba(255, 255, 255, 0.45)',
+        font: {
+          family: 'IBM Plex Sans',
+          size: 11,
+        },
+      },
     },
   },
   elements: {
@@ -257,55 +278,96 @@ const chartOptions = {
   },
 }
 
+const API_COLOR = '#4aa564'
+const MCP_COLOR = '#64b5f6'
+
+const mcpScale = {
+  position: 'right' as const,
+  grid: {
+    drawOnChartArea: false,
+  },
+  ticks: {
+    color: 'rgba(100, 181, 246, 0.9)',
+    font: {
+      family: 'JetBrains Mono',
+      size: 11,
+    },
+    callback: function(value: any) {
+      return value.toLocaleString();
+    }
+  },
+  beginAtZero: true,
+  title: {
+    display: true,
+    text: 'MCP',
+    color: 'rgba(100, 181, 246, 0.9)',
+    font: {
+      family: 'IBM Plex Sans',
+      size: 11,
+    },
+  },
+}
+
+const formatBucketLabel = (iso: string) => {
+  const dateObject = new Date(Date.parse(iso))
+  return dateObject.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  })
+}
+
 export const Health = () => {
-  const [chartData, setChartData] = useState<number[]>([])
+  const [apiData, setApiData] = useState<number[]>([])
+  const [mcpData, setMcpData] = useState<number[]>([])
+  const [showMcp, setShowMcp] = useState(false)
   const [labels, setLabels] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(false)
 
   useEffect(() => {
-    const getData = async () => {
+    const load = async () => {
       try {
-        const response = await fetch(
-          'https://tle.ivanstanojevic.me/api/tle/hits'
-        )
-        if (!response.ok) throw new Error('Failed to fetch')
-        return await response.json()
-      } catch (err) {
+        const [apiResponse, mcpResponse] = await Promise.all([
+          fetch('https://tle.ivanstanojevic.me/api/tle/hits'),
+          fetch('https://tle.ivanstanojevic.me/api/tle/mcp-hits'),
+        ])
+        if (!apiResponse.ok) throw new Error('Failed to fetch')
+
+        const apiHits: Record<string, number> = await apiResponse.json()
+        const mcpHits: Record<string, number> = mcpResponse.ok
+          ? await mcpResponse.json()
+          : {}
+        setShowMcp(mcpResponse.ok)
+
+        const keys = Array.from(new Set([
+          ...Object.keys(apiHits),
+          ...Object.keys(mcpHits),
+        ])).sort((a, b) => Date.parse(a) - Date.parse(b))
+
+        setLabels(keys.map(formatBucketLabel))
+        setApiData(keys.map((key) => Number(apiHits[key] ?? 0)))
+        setMcpData(keys.map((key) => Number(mcpHits[key] ?? 0)))
+        setLoading(false)
+      } catch {
         setError(true)
         setLoading(false)
-        throw err
       }
     }
 
-    getData().then((response) => {
-      const newLabels: string[] = []
-      Object.keys(response).forEach((item) => {
-        const dateObject = new Date(Date.parse(item))
-        newLabels.push(dateObject.toLocaleString('en-US', {
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit'
-        }))
-      })
-
-      setChartData(Object.values(response))
-      setLabels(newLabels)
-      setLoading(false)
-    }).catch(() => {
-      // Error already handled
-    })
+    load()
   }, [])
 
   const data = {
     labels: labels,
     datasets: [
       {
-        label: 'Requests',
-        data: chartData,
+        label: 'API',
+        data: apiData,
+        yAxisID: 'y',
         borderWidth: 2,
-        borderColor: '#4aa564',
+        borderColor: API_COLOR,
         backgroundColor: (context: any) => {
           const ctx = context.chart.ctx;
           const gradient = ctx.createLinearGradient(0, 0, 0, 400);
@@ -315,10 +377,22 @@ export const Health = () => {
           return gradient;
         },
         fill: true,
-        pointBackgroundColor: '#4aa564',
+        pointBackgroundColor: API_COLOR,
         pointBorderColor: '#0a0e1a',
         pointBorderWidth: 2,
       },
+      ...(showMcp ? [{
+        label: 'MCP',
+        data: mcpData,
+        yAxisID: 'y1',
+        borderWidth: 2,
+        borderColor: MCP_COLOR,
+        backgroundColor: 'transparent',
+        fill: false,
+        pointBackgroundColor: MCP_COLOR,
+        pointBorderColor: '#0a0e1a',
+        pointBorderWidth: 2,
+      }] : []),
     ],
   }
 
@@ -354,8 +428,17 @@ export const Health = () => {
             <ChartHeader>
               <ChartTitle>Request Volume</ChartTitle>
               <ChartLegend>
-                <LegendDot />
-                <span>Requests per hour (last 3 days)</span>
+                <LegendItem>
+                  <LegendDot $color={API_COLOR} />
+                  <span>API requests</span>
+                </LegendItem>
+                {showMcp && (
+                  <LegendItem>
+                    <LegendDot $color={MCP_COLOR} />
+                    <span>MCP requests</span>
+                  </LegendItem>
+                )}
+                <LegendNote>last 3 days</LegendNote>
               </ChartLegend>
             </ChartHeader>
 
@@ -368,7 +451,16 @@ export const Health = () => {
                   <span>Unable to load chart data</span>
                 </ErrorState>
               ) : (
-                <Line data={data} options={chartOptions} />
+                <Line
+                  data={data}
+                  options={{
+                    ...chartOptions,
+                    scales: {
+                      ...chartOptions.scales,
+                      ...(showMcp ? { y1: mcpScale } : {}),
+                    },
+                  }}
+                />
               )}
             </ChartWrapper>
           </ChartCard>

@@ -13,4 +13,11 @@ class StatisticsControllerTest extends AbstractWebTestCase
 
         self::assertEquals(Response::HTTP_OK, $response->getStatusCode());
     }
+
+    public function testMcpHits(): void
+    {
+        $response = $this->get('/api/tle/mcp-hits');
+
+        self::assertEquals(Response::HTTP_OK, $response->getStatusCode());
+    }
 }
