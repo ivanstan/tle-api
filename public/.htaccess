@@ -51,6 +51,14 @@ DirectoryIndex index.php
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
+    # Stop the clients that were exhausting the shared CloudLinux LVE quota
+    # before the request reaches PHP. CF-Connecting-IP is the visitor address
+    # once Cloudflare proxies this hostname; REMOTE_ADDR covers direct origin hits.
+    RewriteCond %{REMOTE_ADDR} =34.69.26.204 [OR]
+    RewriteCond %{HTTP:CF-Connecting-IP} =34.69.26.204 [OR]
+    RewriteCond %{HTTP_USER_AGENT} (pilot-agent|Shadowbroker|tailoka-osint|RSP-Platform|OpenBloomberg|seshat|satellites\.sh) [NC]
+    RewriteRule ^ - [F,L]
+
     # Determine the RewriteBase automatically and set it as environment variable.
     # If you are using Apache aliases to do mass virtual hosting or installed the
     # project in a subdirectory, the base path will be prepended to allow proper
@@ -90,6 +98,12 @@ DirectoryIndex index.php
 </IfModule>
 
 Header add Access-Control-Allow-Origin "*"
+
+# Uptime checks should hit this file, not /api/tle. Do not cache it, so a real
+# origin failure is visible to the monitor.
+<Files "health.txt">
+    Header set Cache-Control "no-store"
+</Files>
 
 <IfModule !mod_rewrite.c>
     <IfModule mod_alias.c>

@@ -71,8 +71,16 @@ final class ImportTleCommand extends Command
             }
 
             try {
-                $response = (new Client())->request('GET', $uri);
-            } catch (\Exception $exception) {
+                $response = (new Client([
+                    'timeout' => 60,
+                    'connect_timeout' => 15,
+                    'http_errors' => false,
+                    'headers' => [
+                        'User-Agent' => 'tle-api/2.0 (+https://tle.ivanstanojevic.me)',
+                        'Accept' => 'text/plain',
+                    ],
+                ]))->request('GET', $uri);
+            } catch (\Throwable $exception) {
                 $message = \sprintf('Unable to fetch resource "%s" with exception message "%s"', $uri, $exception->getMessage());
 
                 $this->logger->error($message);
@@ -80,8 +88,19 @@ final class ImportTleCommand extends Command
                 continue;
             }
 
-            if (!$response->getBody()) {
-                $message = \sprintf('URI "%s" returned empty body, skipping', $uri);
+            $body = (string) $response->getBody();
+            $status = $response->getStatusCode();
+
+            if (200 !== $status || '' === trim($body)) {
+                $message = \sprintf('URI "%s" returned HTTP %d with an empty or error body, skipping', $uri, $status);
+
+                $this->logger->error($message);
+                $output->writeln($message);
+                continue;
+            }
+
+            if (!preg_match('/^1 /m', $body) || !preg_match('/^2 /m', $body)) {
+                $message = \sprintf('URI "%s" returned HTTP %d without TLE data, skipping', $uri, $status);
 
                 $this->logger->error($message);
                 $output->writeln($message);
@@ -89,17 +108,27 @@ final class ImportTleCommand extends Command
             }
 
             try {
-                $file = new TleFile($response->getBody());
+                $file = new TleFile($body);
 
                 $insert = [];
                 $update = [];
+                $skipped = 0;
 
                 foreach ($file->parse() as $tle) {
-                    if (!$validator->validate($tle)) {
+                    // parse() inserts null when a chunk has fewer than three lines.
+                    // Validator::validate() typehints Tle, and the resulting TypeError is not an Exception.
+                    if (!$tle instanceof TleModel) {
+                        ++$skipped;
                         continue;
                     }
 
-                    if (null === $tle) {
+                    try {
+                        if (!$validator->validate($tle)) {
+                            ++$skipped;
+                            continue;
+                        }
+                    } catch (\Throwable) {
+                        ++$skipped;
                         continue;
                     }
 
@@ -110,12 +139,18 @@ final class ImportTleCommand extends Command
                     }
                 }
 
+                if ($skipped > 0) {
+                    $message = \sprintf('Skipped %d invalid TLE record(s) from "%s"', $skipped, $uri);
+                    $this->logger->warning($message);
+                    $output->writeln($message);
+                }
+
                 $totalInsert += \count($insert);
                 $totalUpdate += \count($update);
 
                 $this->flush($insert, true);
                 $this->flush($update);
-            } catch (\Exception $exception) {
+            } catch (\Throwable $exception) {
                 $message = \sprintf('Error processing file from "%s": %s', $uri, $exception->getMessage());
 
                 $this->logger->error($message);

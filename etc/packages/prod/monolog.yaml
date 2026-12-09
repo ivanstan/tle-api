@@ -15,9 +15,10 @@ monolog:
             level: debug
             formatter: monolog.formatter.json
         file:
-            type: stream
+            type: rotating_file
             path: "%kernel.logs_dir%/prod.log"
-            level: debug
+            max_files: 7
+            level: error
             formatter: monolog.formatter.json
         console:
             type: console
